@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { formatDate, turnaroundDays } from "@/lib/utils/formatters";
 import TrendsChart, { type DailyPoint } from "./TrendsChart";
+import TrafficSection from "./TrafficSection";
+import { parseRange } from "@/lib/analytics-data";
 
 export const dynamic = "force-dynamic";
 
@@ -116,9 +118,14 @@ async function getAnalytics() {
   };
 }
 
-export default async function AdminAnalyticsPage() {
+export default async function AdminAnalyticsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string }>;
+}) {
   const session = await auth();
   if (!session || session.user.role !== "ADMIN") redirect("/");
+  const range = parseRange((await searchParams).range);
 
   const a = await getAnalytics();
 
@@ -138,9 +145,13 @@ export default async function AdminAnalyticsPage() {
       <div className="mb-6">
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Analytics</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Platform activity, growth and property performance
+          Website traffic, platform activity, growth and property performance
         </p>
       </div>
+
+      <TrafficSection range={range} />
+
+      <h2 className="text-base sm:text-lg font-semibold text-gray-900 mb-4">Platform activity</h2>
 
       {/* KPI cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8">

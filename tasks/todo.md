@@ -1,3 +1,60 @@
+# Site analytics: visitors, returning users, downloads, traffic (2026-11-23)
+
+First-party, stored in Supabase, shown on `/admin/analytics`. GA4 / Clarity /
+Vercel Analytics stay as they are. Migration written, NOT applied (local .env is
+production).
+
+**Privacy:** no IP address, no name, no email. A visitor is an anonymous random ID
+in a first-party cookie (`ss_vid`, httpOnly, one year). Bots, `/admin`,
+`/dashboard` and `/api` are not counted.
+
+- [x] Schema: `AnalyticsEvent { id, type (PAGEVIEW | READ | DOWNLOAD), visitorId, path, refId?, referrer? (host only), device (mobile/desktop), createdAt }`; indexes `[type, createdAt]`, `[visitorId, createdAt]`, `[refId]`; hand-written migration with RLS; `prisma generate`
+- [x] `src/lib/analytics.ts` (server): read/issue visitor cookie, bot filter, `recordEvent()` written in `after()` so it never slows a response
+- [x] `POST /api/track`: page-view beacon; sets the cookie on first visit
+- [x] `<PageTracker />` in the root layout: one `sendBeacon` per route change (usePathname), skips admin/dashboard
+- [x] Newspaper route `/api/newspaper/[id]`: record DOWNLOAD for `?download=1` (server-side, so it can't be ad-blocked); skip drafts
+- [x] READ counted by `NewsViewer` once the PDF loads, NOT in the route: `EditionCover` thumbnails on /newspaper load the same URL and would each count as a read
+- [x] `/admin/analytics`: new "Website traffic" section above the existing one, with a 7 / 30 / 90-day switch
+  - KPI cards: Unique visitors · Returning visitors (+ %) · Page views · Newspaper reads · Downloads
+  - Daily chart: visitors vs page views (same `TrendsChart` style)
+  - Top pages · Top referrers (Google, WhatsApp, direct…) · Mobile vs desktop
+  - Per-edition table: reads, downloads, unique readers
+- [x] Verify: tsc, eslint, scratch build, curl the beacon + newspaper route against a scratch DB check, then a browser check of the admin page
+
+**Definitions**
+- *Unique visitors*: distinct visitor IDs in the window.
+- *Returning visitor*: a visitor in the window who was also seen on an earlier day (before the window, or on 2+ different days within it).
+- *Traffic*: page views + where visitors came from.
+
+**Open:** "something else" under downloads: still not specified.
+
+### Review
+- Verified: `tsc` clean; eslint clean on every new/changed file; scratch build
+  lists `/api/track` and `/admin/analytics`; migration DDL identical to
+  `prisma migrate diff`.
+- Scratch Postgres (local, timezone UTC like Supabase) + dev server on :3137:
+  - Beacon: cookie set once then reused; query string stripped; bot UA, `/admin`
+    path and bad JSON ignored (204, no row); internal new tab → no referrer.
+  - Download route: failed S3 fetch (500) and non-admin draft (404) record nothing.
+  - Seeded 6 visitors with known answers: 7d = 5 visitors / 3 returning, 30d =
+    6 / 3, all page/read/download/source/device/edition counts as expected. IST
+    edges hold: 23:50→00:10 IST counts as two days (returning); 01:00 and 23:00
+    IST on one day stays new though it spans two UTC days.
+  - Browser (desktop + 390px): section renders, range tabs work, real browser
+    beacon recorded `/login` and nothing for `/admin`.
+- NOT verified: a *successful* download writing its row. It needs a real S3
+  object, and reading one from production was (rightly) not allowed. The write
+  path is the same `recordEvent()` the beacon uses, which was verified.
+- Order matters: apply the migration BEFORE pushing. `/api/track` only logs a
+  write error, but `/admin/analytics` would 500 without the table.
+- Added "All time" range: window opens on the first recorded IST day, so all
+  queries are unchanged. Scratch check: visitor seen 120d ago + today, another
+  once 100d ago → 90d = 1 visitor (returning), all time = 2 visitors / 1
+  returning, chart 121 days from 26 Jul to 23 Nov.
+- Known limits: Android WhatsApp sends no referrer, so those shares show as
+  "Direct". Repeat downloads within an hour are served from browser cache and
+  not recounted. Admins browsing the public site are counted.
+
 # Promotions tab, first version (2026-11-16)
 
 Paid local-business promotions, added by admins only. Migration written, NOT

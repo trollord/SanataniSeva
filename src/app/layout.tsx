@@ -9,6 +9,7 @@ import WarmDB from "@/components/WarmDB";
 import { ConfirmProvider } from "@/components/ui/ConfirmDialog";
 import { SITE_URL } from "@/lib/constants";
 import { Analytics } from "@vercel/analytics/next";
+import PageTracker from "@/components/analytics/PageTracker";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const playfair = Playfair_Display({
@@ -177,6 +178,7 @@ export default async function RootLayout({
           </ConfirmProvider>
         </SessionProvider>
         <Analytics />
+        <PageTracker />
       </body>
     </html>
   );

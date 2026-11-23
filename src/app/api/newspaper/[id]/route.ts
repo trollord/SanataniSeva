@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
 import { s3 } from "@/lib/s3";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { isBot, recordEvent, setVisitorCookie, visitorOf } from "@/lib/analytics";
 
 export async function GET(
   req: NextRequest,
@@ -54,13 +55,27 @@ export async function GET(
     // the web stream the Response constructor actually accepts, and keeps the
     // PDF streaming rather than buffering 20-30 MB into memory.
     const stream = body.transformToWebStream();
-    return new NextResponse(stream, {
+    const res = new NextResponse(stream, {
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": disposition,
         "Cache-Control": "private, max-age=3600",
       },
     });
+
+    // Downloads are counted here rather than on the button so an ad-blocker
+    // cannot hide them. Reads are not: covers on /newspaper load this same
+    // URL, so the viewer reports reads itself. Draft previews never count.
+    if (isDownload && newsletter.status === "PUBLISHED" && !isBot(req)) {
+      const visitor = visitorOf(req);
+      if (visitor.isNew) setVisitorCookie(res, visitor.id);
+      recordEvent(req, visitor.id, {
+        type: "DOWNLOAD",
+        path: `/newspaper/${id}`,
+        refId: id,
+      });
+    }
+    return res;
   } catch (err) {
     // Swallowing this made a broken edition indistinguishable from a missing
     // one, which is how it went unnoticed until the first upload.

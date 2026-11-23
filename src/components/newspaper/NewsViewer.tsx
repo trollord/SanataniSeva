@@ -7,6 +7,7 @@ import "react-pdf/dist/Page/TextLayer.css";
 import {
   ZoomIn, ZoomOut, Download, ChevronLeft, ChevronRight, Loader2,
 } from "lucide-react";
+import { beacon } from "@/components/analytics/PageTracker";
 
 pdfjs.GlobalWorkerOptions.workerSrc =
   `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
@@ -41,6 +42,15 @@ export default function NewsViewer({ id, title, pageCount, extraOffset = 0 }: Ne
   const [zoomIdx, setZoomIdx]   = useState(DEFAULT_IDX);
   const [numPages, setNumPages] = useState(pageCount);
   const [viewIdx, setViewIdx]   = useState(0);
+
+  // One read per edition opened, counted once the PDF has actually loaded
+  const readCounted = useRef<string | null>(null);
+  const onLoadSuccess = ({ numPages: n }: { numPages: number }) => {
+    setNumPages(n);
+    if (readCounted.current === id) return;
+    readCounted.current = id;
+    beacon({ type: "READ", refId: id });
+  };
 
   /* ── measure the page-area div ───────────────────────────── */
   const areaRef = useRef<HTMLDivElement>(null);
@@ -136,7 +146,7 @@ export default function NewsViewer({ id, title, pageCount, extraOffset = 0 }: Ne
         {areaW > 0 && slot > 0 && (
           <Document
             file={proxyUrl(id)}
-            onLoadSuccess={({ numPages: n }) => setNumPages(n)}
+            onLoadSuccess={onLoadSuccess}
             loading={
               <div className="flex flex-col items-center justify-center gap-3 text-white/30">
                 <Loader2 className="h-8 w-8 animate-spin" />

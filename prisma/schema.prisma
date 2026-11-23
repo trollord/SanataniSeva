@@ -443,3 +443,24 @@ model BusException {
 
   @@index([routeId, startDate, endDate])
 }
+
+// ─── Site analytics ─────────────────────────────────────────────────────────
+// First-party traffic log behind /admin/analytics. A visitor is an anonymous
+// random id from the `ss_vid` cookie: no IP, name or email is ever stored.
+// See src/lib/analytics.ts.
+model AnalyticsEvent {
+  id        String   @id @default(cuid())
+  type      String // PAGEVIEW | READ | DOWNLOAD
+  visitorId String
+  path      String
+  /// Newsletter id for READ / DOWNLOAD.
+  refId     String?
+  /// Set on the first page view of a visit only: referrer host, or "direct".
+  referrer  String?
+  device    String // mobile | desktop
+  createdAt DateTime @default(now())
+
+  @@index([type, createdAt])
+  @@index([visitorId, createdAt])
+  @@index([refId])
+}
