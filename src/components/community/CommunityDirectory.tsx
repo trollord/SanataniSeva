@@ -79,7 +79,12 @@ export default function CommunityDirectory({
     const extra = Array.from(new Set(contacts.map((c) => c.category)))
       .filter((key) => !index.byKey.has(key))
       .map((key): DirectoryCategoryView => ({ key, label: key || "Other", icon: "", subcategories: [] }));
-    return [...categories, ...extra];
+    // A to Z, subcategories too, so a resident can scan for a name rather
+    // than learn the admin's display order.
+    const byLabel = (a: { label: string }, b: { label: string }) => a.label.localeCompare(b.label);
+    return [...categories, ...extra]
+      .map((c) => ({ ...c, subcategories: [...c.subcategories].sort(byLabel) }))
+      .sort(byLabel);
   }, [categories, contacts, index]);
 
   // Only offer localities that actually have listings - the shared
