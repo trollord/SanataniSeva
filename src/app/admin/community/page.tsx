@@ -7,7 +7,7 @@ import { getDirectoryCategories } from "@/lib/directory-categories";
 import { categoryText, indexDirectory } from "@/lib/directory";
 import CommunityAdminActions from "./CommunityAdminActions";
 import CommunityCSVTools from "./CommunityCSVTools";
-import ContactFormDialog from "./ContactFormDialog";
+import ContactFormDialog from "@/components/community/ContactFormDialog";
 import TablePager, { resolvePage } from "@/components/admin/TablePager";
 import CommunitySearch from "./CommunitySearch";
 

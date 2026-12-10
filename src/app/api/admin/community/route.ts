@@ -8,9 +8,9 @@ import { parsePhone } from "@/lib/phone";
 
 /**
  * Creates one contact from the admin panel. Distinct from
- * POST /api/community/contacts, which is the resident-facing submission and
- * always lands as PENDING: an admin typing a record in *is* the vetting step,
- * so this defaults to ACTIVE and lets the status be chosen explicitly.
+ * POST /api/community/contacts, the resident-facing submission, which always
+ * publishes as ACTIVE: this one also lets the admin set the status, the
+ * verified badge and internal notes.
  */
 const createSchema = z.object({
   name: z.string().trim().min(2).max(120),

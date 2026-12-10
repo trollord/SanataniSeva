@@ -92,6 +92,7 @@ function Field({
   htmlFor,
   error,
   hint,
+  required = false,
   className = "",
   children,
 }: {
@@ -99,6 +100,8 @@ function Field({
   htmlFor?: string;
   error?: string;
   hint?: string;
+  /** Marks the label; the schema is what actually enforces it. */
+  required?: boolean;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -106,6 +109,11 @@ function Field({
     <div className={className}>
       <Label htmlFor={htmlFor} className="mb-2 text-[13px] font-medium text-gray-700">
         {label}
+        {required && (
+          <span aria-hidden className="-ml-1 text-red-500">
+            *
+          </span>
+        )}
       </Label>
       {children}
       {hint && !error && <p className="mt-1.5 text-[11px] text-gray-400">{hint}</p>}
@@ -117,13 +125,20 @@ function Field({
 export default function ContactFormDialog({
   contact,
   categories,
+  audience = "admin",
 }: {
   /** Omitted for the "Add contact" button; supplied when editing a row. */
   contact?: ContactRecord;
   /** In display order, from the DB */
   categories: DirectoryCategoryView[];
+  /**
+   * "public" is the add-only form on /community: no status, verification or
+   * notes, and it posts to the open endpoint, which publishes immediately.
+   */
+  audience?: "admin" | "public";
 }) {
   const isEdit = Boolean(contact);
+  const isPublic = audience === "public";
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -141,9 +156,15 @@ export default function ContactFormDialog({
     defaultValues: {
       name: contact?.name ?? "",
       contactPerson: contact?.contactPerson ?? "",
+      // A resident has to choose: a preset category is too easy to leave
+      // standing, which files the provider where nobody will look.
       category:
         contact?.category ??
-        (categories.some((c) => c.key === "health") ? "health" : categories[0]?.key ?? ""),
+        (isPublic
+          ? ""
+          : categories.some((c) => c.key === "health")
+            ? "health"
+            : categories[0]?.key ?? ""),
       subcategoryId: contact?.subcategoryId ?? "",
       service: contact?.service ?? "",
       phones: contact?.phones.length
@@ -186,8 +207,43 @@ export default function ContactFormDialog({
     [categories, category]
   );
 
-  async function onSubmit(values: FormValues) {
+  async function onSubmit(values: FormValues, event?: React.BaseSyntheticEvent) {
     setServerError(null);
+
+    if (isPublic) {
+      // Unlike an admin, a resident cannot fix a failed entry from a table
+      // row afterwards, so the dialog stays open until the save succeeds.
+      // Status, verification and notes are the admin's, so they are not sent
+      const form = event?.target instanceof HTMLFormElement ? event.target : null;
+      const res = await fetch("/api/community/contacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: values.name,
+          contactPerson: values.contactPerson || null,
+          category: values.category,
+          subcategoryId: values.subcategoryId || null,
+          service: values.service,
+          phones: values.phones.map((p) => formatPhone(p.extension, p.number)).filter(Boolean),
+          whatsapp: values.whatsapp,
+          locality: values.locality,
+          address: values.address,
+          hours: values.hours,
+          website: form ? new FormData(form).get("website") ?? "" : "",
+        }),
+      }).catch(() => null);
+      if (!res?.ok) {
+        const body = await res?.json().catch(() => ({}));
+        setServerError(body?.error ?? "Could not add the contact. Please try again.");
+        return;
+      }
+      toast.success(`${values.name} is now listed in the directory`);
+      setOpen(false);
+      reset();
+      router.refresh();
+      return;
+    }
+
     const payload = {
       ...values,
       phones: values.phones
@@ -246,6 +302,16 @@ export default function ContactFormDialog({
           <Pencil className="h-3.5 w-3.5" />
           Edit
         </button>
+      ) : isPublic ? (
+        // Same pill as the search and locality controls beside it
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-[#FF5F15] px-4 py-2.5 text-sm font-semibold text-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF5F15]/40"
+        >
+          <Plus className="h-4 w-4" />
+          Add contact
+        </button>
       ) : (
         <Button size="sm" className="gap-1.5" onClick={() => setOpen(true)}>
           <Plus className="h-4 w-4" />
@@ -264,7 +330,9 @@ export default function ContactFormDialog({
         description={
           isEdit
             ? "Changes go live on the public directory as soon as you save."
-            : "Added straight to the directory - no review step."
+            : isPublic
+              ? "List a local service provider. It appears in the directory straight away. Fields marked * are required."
+              : "Added straight to the directory - no review step. Fields marked * are required."
         }
         footer={
           <div className="flex items-center justify-end gap-2.5">
@@ -280,11 +348,23 @@ export default function ContactFormDialog({
         }
       >
         <form id={formId} onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+          {isPublic && (
+            // Off-screen rather than display:none, which some bots skip
+            <input
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden
+              className="absolute -left-[9999px] h-px w-px opacity-0"
+            />
+          )}
+
           {/* Who */}
           <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-            <Field label="Name" htmlFor="name" error={errors.name?.message}>
+            <Field label="Name" htmlFor="name" required error={errors.name?.message}>
               <Input
                 id="name"
+                aria-required
                 className={inputClass}
                 {...register("name")}
                 placeholder="Shop or person's name"
@@ -303,6 +383,7 @@ export default function ContactFormDialog({
           {/* Numbers */}
           <Field
             label="Phone numbers"
+            required
             error={
               errors.phones?.message ??
               errors.phones?.find?.((e) => e?.number?.message)?.number?.message
@@ -340,6 +421,7 @@ export default function ContactFormDialog({
                     placeholder="9999999999"
                     inputMode="tel"
                     aria-label={`Phone number ${i + 1}`}
+                    aria-required
                   />
                   <button
                     type="button"
@@ -381,7 +463,7 @@ export default function ContactFormDialog({
 
           {/* What */}
           <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-            <Field label="Category" error={errors.category?.message}>
+            <Field label="Category" required error={errors.category?.message}>
               <Controller
                 control={control}
                 name="category"
@@ -395,15 +477,16 @@ export default function ContactFormDialog({
                       field.onChange(v);
                     }}
                     options={categoryOptions}
+                    placeholder="Pick a category"
                     aria-label="Category"
                   />
                 )}
               />
             </Field>
             <Field
-              label="Subcategory (optional)"
+              label="Subcategory"
               hint={
-                subcategoryOptions.length === 1
+                category && subcategoryOptions.length === 1
                   ? "This category has no subcategories yet"
                   : undefined
               }
@@ -427,11 +510,13 @@ export default function ContactFormDialog({
           <Field
             label="Service"
             htmlFor="service"
+            required
             error={errors.service?.message}
             hint="Shown under the name on the public directory"
           >
             <Input
               id="service"
+              aria-required
               className={inputClass}
               {...register("service")}
               placeholder="e.g. AC repair and servicing"
@@ -440,7 +525,7 @@ export default function ContactFormDialog({
 
           {/* Where and when */}
           <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-            <Field label="Locality" error={errors.locality?.message}>
+            <Field label="Locality" required error={errors.locality?.message}>
               <Controller
                 control={control}
                 name="locality"
@@ -474,42 +559,46 @@ export default function ContactFormDialog({
           </Field>
 
           {/* Publishing */}
-          <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-            <Field label="Status">
-              <Controller
-                control={control}
-                name="status"
-                render={({ field }) => (
-                  <SearchableSelect
-                    value={field.value}
-                    onChange={field.onChange}
-                    options={STATUS_OPTIONS}
-                    searchable={false}
-                    aria-label="Status"
+          {!isPublic && (
+            <>
+              <div className="grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
+                <Field label="Status" required>
+                  <Controller
+                    control={control}
+                    name="status"
+                    render={({ field }) => (
+                      <SearchableSelect
+                        value={field.value}
+                        onChange={field.onChange}
+                        options={STATUS_OPTIONS}
+                        searchable={false}
+                        aria-label="Status"
+                      />
+                    )}
                   />
-                )}
-              />
-            </Field>
-            <Field label="Verification">
-              <label className="flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border border-gray-200 px-3">
-                <input
-                  type="checkbox"
-                  {...register("verified")}
-                  className="h-4 w-4 rounded border-gray-300"
-                />
-                <span className="text-sm text-gray-600">Verified by the team</span>
-              </label>
-            </Field>
-          </div>
+                </Field>
+                <Field label="Verification">
+                  <label className="flex h-10 cursor-pointer items-center gap-2.5 rounded-lg border border-gray-200 px-3">
+                    <input
+                      type="checkbox"
+                      {...register("verified")}
+                      className="h-4 w-4 rounded border-gray-300"
+                    />
+                    <span className="text-sm text-gray-600">Verified by the team</span>
+                  </label>
+                </Field>
+              </div>
 
-          <Field label="Internal notes" htmlFor="notes" hint="Never shown publicly">
-            <Textarea
-              id="notes"
-              rows={4}
-              className="min-h-24 resize-y leading-relaxed"
-              {...register("notes")}
-            />
-          </Field>
+              <Field label="Internal notes" htmlFor="notes" hint="Never shown publicly">
+                <Textarea
+                  id="notes"
+                  rows={4}
+                  className="min-h-24 resize-y leading-relaxed"
+                  {...register("notes")}
+                />
+              </Field>
+            </>
+          )}
 
           {serverError && (
             <p className="rounded-lg border border-red-100 bg-red-50 px-3.5 py-2.5 text-sm text-red-600">

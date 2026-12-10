@@ -217,3 +217,27 @@ never collects, so a listing could go live with no way to call about it.
 - [x] Verified: tsc clean, eslint 0 errors on touched files, `/api/user/phone`
       401 unauthenticated, write routes 401 unauthenticated, form pages 307 to
       /login. No signed-in submit was made (production DB).
+
+## Public "Add contact" on /community (2026-12-10)
+
+Anyone can list a service provider from the community page; it goes live with
+no approval step.
+
+- [x] `ContactFormDialog` moved to `src/components/community/` and given
+      `audience="public"`: hides status / verified / internal notes, posts to
+      `POST /api/community/contacts`, stays open on a server error, starts
+      with no category so the resident has to pick one.
+- [x] Required fields marked `*` (Name, Phone numbers, Category, Service,
+      Locality; Status in admin) with `aria-required` on the text inputs, and
+      a "Fields marked * are required" line in the dialog description.
+- [x] `POST /api/community/contacts`: no sign-in, saves as ACTIVE, accepts a
+      subcategory, revalidates /community. Limits match the admin route.
+      Hidden `website` honeypot returns a fake 201 with no write.
+- [x] Button sits after the locality filter (paired with it on phones).
+- [x] Verified: tsc clean, eslint 0 errors on touched files; empty submit
+      shows an error on each required field only; signed-out API returns 400
+      on bad input (not 401), honeypot 201 `{id:null}`, unknown category 400.
+      No real submit made (local .env points at the production DB). Phone
+      width not checked visually (window would not resize).
+- Risk: no rate limit. If spam gets through the honeypot, add Vercel BotID
+  or a per-IP limit; admins can delete or hide entries from /admin/community.

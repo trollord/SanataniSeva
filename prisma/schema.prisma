@@ -253,7 +253,8 @@ model ItemInquiry {
 }
 
 // Community directory: local vendors & service providers submitted by residents.
-// New submissions start as PENDING; admin sets to ACTIVE to publish or REJECTED.
+// Public submissions are published as ACTIVE straight away; an admin can set
+// PENDING or REJECTED afterwards to hide one.
 model CommunityContact {
   id            String   @id @default(cuid())
   name          String

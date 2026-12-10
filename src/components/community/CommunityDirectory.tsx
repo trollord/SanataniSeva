@@ -32,6 +32,7 @@ import {
   toggleSubcategory as toggleSubcategoryIn,
 } from "@/lib/directory";
 import { DIRECTORY_ICONS, directoryIconName } from "@/lib/directory-icons";
+import ContactFormDialog from "@/components/community/ContactFormDialog";
 
 const NO_CHOICE: CategoryChoice = { categories: new Set(), subcategories: new Set() };
 
@@ -265,7 +266,7 @@ export default function CommunityDirectory({
 
   return (
     <div className="flex flex-1 flex-col min-h-0 min-w-0">
-      {/* ── Search + locality ───────────────────────────────────────────── */}
+      {/* ── Search + locality + add ─────────────────────────────────────── */}
       <div className="flex flex-col sm:flex-row gap-3 shrink-0">
         <div className="relative flex-1">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400 pointer-events-none" />
@@ -288,18 +289,22 @@ export default function CommunityDirectory({
           )}
         </div>
 
-        <div className="sm:w-56 shrink-0">
-          <SearchableSelect
-            value={locality}
-            onChange={changeLocality}
-            variant="pill"
-            leadingIcon={<MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
-            options={[
-              { value: "all", label: "All Localities" },
-              ...localities.map((l) => ({ value: l, label: l })),
-            ]}
-            aria-label="Filter by locality"
-          />
+        {/* Paired on a phone so the add button costs no extra row */}
+        <div className="flex gap-3 shrink-0">
+          <div className="flex-1 sm:flex-none sm:w-56 min-w-0">
+            <SearchableSelect
+              value={locality}
+              onChange={changeLocality}
+              variant="pill"
+              leadingIcon={<MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />}
+              options={[
+                { value: "all", label: "All Localities" },
+                ...localities.map((l) => ({ value: l, label: l })),
+              ]}
+              aria-label="Filter by locality"
+            />
+          </div>
+          <ContactFormDialog categories={categories} audience="public" />
         </div>
       </div>
 

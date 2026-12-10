@@ -4,9 +4,6 @@ import { motion } from "framer-motion";
 
 const ease = [0.23, 1, 0.32, 1] as const;
 
-// Contacts are managed only from /admin/community, so there is no add
-// affordance on the public page - not even for admins.
-//
 // The heading is deliberately restrained: this screen is sized to one viewport
 // and every pixel spent here is a row the resident cannot see. The
 // display-size type is kept for phones, where vertical room is not the
