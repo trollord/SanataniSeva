@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 
 export interface TourStep {
@@ -28,6 +28,12 @@ export default function GuidedTour({
 }) {
   const [step, setStep] = useState<number | null>(null);
   const [rect, setRect] = useState<DOMRect | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  const finish = useCallback(() => {
+    localStorage.setItem(storageKey, "1");
+    setStep(null);
+  }, [storageKey]);
 
   // Show once, shortly after first landing. If the site disclaimer hasn't been
   // acknowledged yet, wait for it so the two popups don't stack.
@@ -77,16 +83,30 @@ export default function GuidedTour({
     return () => window.removeEventListener("resize", measure);
   }, [step, steps, measure]);
 
+  // A click anywhere outside the card ends the tour AND still lands where it
+  // was aimed. The backdrop used to swallow it, so a resident clicking a nav
+  // tab while the tour was up saw the site simply not respond.
+  useEffect(() => {
+    if (step === null) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!cardRef.current?.contains(e.target as Node)) finish();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") finish();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [step, finish]);
+
   if (step === null) return null;
 
   const current = steps[step];
   const isFirst = step === 0;
   const isLast = step === steps.length - 1;
-
-  function finish() {
-    localStorage.setItem(storageKey, "1");
-    setStep(null);
-  }
 
   // Popover placement relative to the spotlighted element
   const popoverStyle: React.CSSProperties = rect
@@ -108,7 +128,8 @@ export default function GuidedTour({
       };
 
   return (
-    <div className="fixed inset-0 z-[100]">
+    // pointer-events-none: the dim is a cue, not a wall - see the effect above
+    <div className="fixed inset-0 z-[100] pointer-events-none">
       {/* Backdrop / spotlight ring */}
       {rect ? (
         <div
@@ -128,6 +149,7 @@ export default function GuidedTour({
 
       {/* Card */}
       <div
+        ref={cardRef}
         style={popoverStyle}
         className="w-[calc(100vw-32px)] max-w-[360px] bg-white rounded-2xl shadow-2xl p-6 pointer-events-auto"
       >

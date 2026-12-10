@@ -241,3 +241,25 @@ no approval step.
       width not checked visually (window would not resize).
 - Risk: no rate limit. If spam gets through the honeypot, add Vercel BotID
   or a per-IP limit; admins can delete or hide entries from /admin/community.
+
+## Nav tabs "not responding" / slow (2026-12-10)
+
+Reproduced on sanataniseva.com in Chrome: after opening Real Estate, the next
+three nav clicks did nothing.
+
+- [x] Cause 1: the /listings WelcomeTour (`GuidedTour`) is a full-screen
+      `fixed inset-0 z-[100]` layer that swallowed every click, with no
+      backdrop-click or Escape to close. Now the layer is pointer-events-none;
+      a pointerdown outside the card ends the tour and the click still lands
+      (nav works first time), Escape ends it too. Card buttons unchanged.
+- [x] Cause 2: `/` and `/promotions` are force-dynamic with no loading.tsx,
+      so a click showed nothing until the server answered (170-670 ms on
+      fibre, longer on mobile data). Added skeletons for both, matching the
+      existing marketplace/listings pattern. Home moved to `(public)/(home)/`
+      so its skeleton only applies to `/`.
+- [x] Verified on a local production build: with the tour open, a nav click
+      navigates in 21 ms and marks the tour done; Start tour / Escape work;
+      both skeletons render on click. Community sub-tabs paint in 11-17 ms.
+- Note: the tour still waits for `hh_disclaimer_ack`, but the disclaimer
+  popup was removed (ceeb31c), so new visitors never see the tour; only
+  visitors who acked the old disclaimer do.
