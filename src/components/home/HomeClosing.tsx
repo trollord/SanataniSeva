@@ -89,6 +89,7 @@ const NOTICES = [
   "Prices and condition notes on the marketplace are written by sellers. See the item in person before you pay for it.",
   "Contact details are shared as a convenience. Any arrangement you make with a listed contact is between you and them.",
   "Browsing, listing and contacting anyone on this portal is easy: a few taps, no paperwork, no middlemen.",
+  "We bring this information together to make life in the estate a little easier. The decisions you make with it, and their outcomes, rest with you.",
 ];
 
 const COLOPHON_HEADING = "text-[11px] font-bold uppercase tracking-[0.2em] text-[#1C1C1C]";
