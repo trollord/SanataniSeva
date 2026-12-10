@@ -51,6 +51,17 @@ in a first-party cookie (`ss_vid`, httpOnly, one year). Bots, `/admin`,
   queries are unchanged. Scratch check: visitor seen 120d ago + today, another
   once 100d ago → 90d = 1 visitor (returning), all time = 2 visitors / 1
   returning, chart 121 days from 26 Jul to 23 Nov.
+- Migration applied to production 2026-11-23 (only pending migration; table,
+  4 indexes, RLS verified).
+- Back-fill: `scripts/import-vercel-analytics.ts` imported 664 production page
+  views from Vercel Web Analytics (848 total, matches Vercel's own 30d figure;
+  184 admin/dashboard views excluded), 15-23 Nov IST, `--until` 07:00 UTC.
+  Vercel visitor ids reset daily, so imported visitors are per-day (none can
+  be "returning"). Hobby plan = 31 days of history; nothing existed before 15 Nov.
+  RE-RUN with `--until <production deploy time>` once tracking is live in
+  production, to fill the gap between the import and the deploy.
+- Preview deployments write to the production DB (2 rows from the preview
+  URL at 06:25 UTC).
 - Known limits: Android WhatsApp sends no referrer, so those shares show as
   "Direct". Repeat downloads within an hour are served from browser cache and
   not recounted. Admins browsing the public site are counted.
