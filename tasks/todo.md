@@ -263,3 +263,35 @@ three nav clicks did nothing.
 - Note: the tour still waits for `hh_disclaimer_ack`, but the disclaimer
   popup was removed (ceeb31c), so new visitors never see the tour; only
   visitors who acked the old disclaimer do.
+
+## Loading feedback on every admin API call (2026-12-10)
+
+Audit found 30+ client fetches; many only went `disabled`, several had broken
+error handling. Fixed across the admin panel, plus two public skeletons.
+
+- [x] Spinner on the clicked control for every row action (bus, promotions,
+      categories, users, items, community, listing review); selects get a
+      spinner beside them.
+- [x] useTransition with the post-await `router.refresh()`/`push()` nested in
+      a transition, so controls stay locked until refreshed data renders (no
+      stale flash, no double reorder). Per-row state so rows don't clobber.
+- [x] News publish/delete: no more stuck spinner, res.ok checked, toasts.
+      CSV import: real errors, preview kept, table refreshes. Export toast.
+- [x] Failed loads (users, inquiries, inquiry/listing detail) show
+      `LoadError` with Try again instead of a false empty / not-found.
+- [x] ImageDropzone: tiles appear before compression, count toward the
+      limit, overlapping drops append, failed tiles render; forms block
+      submit while photos upload ("Uploading photos…").
+- [x] Public: skeletons for /promotions/[slug] and /community/[category].
+- [x] Verified in Chrome on a local prod build (fetch faked in-page, no
+      writes): promotions Hide, news Unpublish, users Disable, community
+      status select all spin on the right control and toast the error;
+      promotions Hide with a fake success stayed locked ~5 s until a slowed
+      refresh landed; inquiries load error + Try again; category arrow
+      spinner visible. tsc clean, eslint 0 errors, next build passes.
+- Not exercised at runtime: bus timings, items select, listing review (no
+  pending listings), CSV import, upload spinner / submit lock (upload too
+  fast to observe; upload itself works).
+- Test incidents (see lessons.md): a promotion was hidden ~20 s and a
+  category moved ~30 s by real writes when the in-page fetch patch dropped;
+  both restored. One orphan test image left in S3 from the upload check.

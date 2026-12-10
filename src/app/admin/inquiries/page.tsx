@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, MessageSquare, ChevronRight } from "lucide-react";
+import LoadError from "@/app/admin/LoadError";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/utils/formatters";
 
@@ -25,14 +26,21 @@ export default function AdminInquiriesPage() {
   const router = useRouter();
   const [inquiries, setInquiries] = useState<InquiryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // A failed load is kept apart from an empty one so it never reads as
+  // "No inquiries yet."; bumping `reloadKey` re-runs the fetch.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     fetch("/api/admin/inquiries")
-      .then((r) => r.json())
-      .then((d) => setInquiries(d.inquiries ?? []))
-      .catch(() => toast.error("Failed to load inquiries"))
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((d) => { setInquiries(d.inquiries ?? []); setLoadError(false); })
+      .catch(() => { setLoadError(true); toast.error("Failed to load inquiries"); })
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadKey]);
 
   if (loading) {
     return (
@@ -47,10 +55,12 @@ export default function AdminInquiriesPage() {
       <div className="flex items-center gap-2 mb-4 sm:mb-6">
         <MessageSquare className="h-5 w-5 text-gray-500" />
         <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Inquiries</h1>
-        <span className="text-sm text-gray-400 ml-1">({inquiries.length})</span>
+        {!loadError && <span className="text-sm text-gray-400 ml-1">({inquiries.length})</span>}
       </div>
 
-      {inquiries.length === 0 ? (
+      {loadError ? (
+        <LoadError message="Couldn't load inquiries." onRetry={() => { setLoading(true); setReloadKey((k) => k + 1); }} />
+      ) : inquiries.length === 0 ? (
         <p className="text-gray-400 italic text-sm">No inquiries yet.</p>
       ) : (
         <div className="space-y-2">

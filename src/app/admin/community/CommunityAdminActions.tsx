@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2, Trash2, CheckCircle } from "lucide-react";
@@ -20,61 +20,66 @@ export default function CommunityAdminActions({
   status: string;
 }) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  // One transition covers the request and the refresh it triggers, so the
+  // controls stay locked until the new row has rendered; `action` says which
+  // control gets the spinner.
+  const [pending, startTransition] = useTransition();
+  const [action, setAction] = useState<"accept" | "status" | "delete" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const busy = (a: typeof action) => pending && action === a;
 
-  async function changeStatus(newStatus: string) {
+  function changeStatus(newStatus: string, via: "accept" | "status") {
     if (newStatus === status) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/admin/community/${contactId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        toast.error(data.error ?? "Failed to update");
-        return;
+    setAction(via);
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/admin/community/${contactId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: newStatus }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          toast.error(data.error ?? "Failed to update");
+          return;
+        }
+        toast.success(`Set to ${newStatus}`);
+        startTransition(() => router.refresh());
+      } catch {
+        toast.error("Failed to update");
       }
-      toast.success(`Set to ${newStatus}`);
-      router.refresh();
-    } catch {
-      toast.error("Failed to update");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function doDelete() {
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/admin/community/${contactId}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        toast.error(data.error ?? "Failed to delete");
-        return;
+  function doDelete() {
+    setAction("delete");
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/admin/community/${contactId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          toast.error(data.error ?? "Failed to delete");
+          return;
+        }
+        toast.success("Deleted");
+        startTransition(() => router.refresh());
+      } catch {
+        toast.error("Failed to delete");
       }
-      toast.success("Deleted");
-      router.refresh();
-    } catch {
-      toast.error("Failed to delete");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   return (
     <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end">
       {status !== "ACTIVE" && (
         <button
-          onClick={() => changeStatus("ACTIVE")}
-          disabled={busy}
+          onClick={() => changeStatus("ACTIVE", "accept")}
+          disabled={pending}
           className="text-xs font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5 disabled:opacity-50"
         >
-          {busy ? (
+          {busy("accept") ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <CheckCircle className="h-3.5 w-3.5" />
@@ -86,22 +91,23 @@ export default function CommunityAdminActions({
       <div className="w-[116px]">
         <SearchableSelect
           value={status}
-          onChange={changeStatus}
+          onChange={(v) => changeStatus(v, "status")}
           options={STATUS_OPTIONS}
           size="sm"
-          disabled={busy}
+          disabled={pending}
           aria-label="Change status"
         />
       </div>
+      {busy("status") && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
 
       {confirmDelete ? (
         <>
           <button
             onClick={doDelete}
-            disabled={busy}
+            disabled={pending}
             className="text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg px-2.5 py-1.5 inline-flex items-center gap-1.5"
           >
-            {busy ? (
+            {busy("delete") ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Trash2 className="h-3.5 w-3.5" />
@@ -110,7 +116,7 @@ export default function CommunityAdminActions({
           </button>
           <button
             onClick={() => setConfirmDelete(false)}
-            disabled={busy}
+            disabled={pending}
             className="text-xs font-semibold text-gray-700 border border-gray-200 rounded-lg px-2.5 py-1.5"
           >
             Cancel

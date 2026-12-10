@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Controller, useForm } from "react-hook-form";
@@ -94,6 +94,14 @@ export default function PromotionFormDialog({
 }) {
   const router = useRouter();
   const [serverError, setServerError] = useState<string | null>(null);
+  // Dropzones still compressing or uploading (logo and photos report
+  // separately); saving before they finish would drop those images.
+  const [uploads, setUploads] = useState(0);
+  const trackUpload = useCallback(
+    (on: boolean) => setUploads((n) => n + (on ? 1 : -1)),
+    []
+  );
+  const uploading = uploads > 0;
   const {
     register,
     control,
@@ -108,6 +116,7 @@ export default function PromotionFormDialog({
   const formId = id ? `edit-promotion-${id}` : "add-promotion";
 
   async function onSubmit(values: PromotionFormValues) {
+    if (uploading) return;
     setServerError(null);
     try {
       const res = await fetch(id ? `/api/admin/promotions/${id}` : "/api/admin/promotions", {
@@ -142,9 +151,9 @@ export default function PromotionFormDialog({
             Cancel
           </Button>
           {/* Lives outside the <form>, so it submits by id */}
-          <Button type="submit" form={formId} disabled={isSubmitting}>
-            {isSubmitting && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
-            {id ? "Save changes" : "Add promotion"}
+          <Button type="submit" form={formId} disabled={isSubmitting || uploading}>
+            {(isSubmitting || uploading) && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}
+            {uploading ? "Uploading photos…" : id ? "Save changes" : "Add promotion"}
           </Button>
         </div>
       }
@@ -297,6 +306,7 @@ export default function PromotionFormDialog({
               <ImageDropzone
                 value={field.value ? [field.value] : []}
                 onChange={(urls) => field.onChange(urls[0] ?? "")}
+                onUploadingChange={trackUpload}
                 max={1}
                 disabled={isSubmitting}
               />
@@ -311,6 +321,7 @@ export default function PromotionFormDialog({
               <ImageDropzone
                 value={field.value}
                 onChange={field.onChange}
+                onUploadingChange={trackUpload}
                 max={MAX_PROMOTION_PHOTOS}
                 disabled={isSubmitting}
               />

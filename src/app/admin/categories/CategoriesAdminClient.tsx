@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ChevronDown, ChevronUp, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
@@ -49,10 +49,36 @@ type Dialog =
   | { kind: "subcategory"; category: CategoryAdminView; sub: SubcategoryAdminView | null }
   | { kind: "blocked"; title: string; message: string };
 
-export default function CategoriesAdminClient({ categories }: { categories: CategoryAdminView[] }) {
+/**
+ * A category card's moves and deletes, its subcategories' included, so the
+ * whole card is busy while any of them runs. Pending lasts until the refreshed
+ * list has rendered, not just until the request returns, so a quick second
+ * click can't move a row twice. `action` says which control gets the spinner.
+ * `okMsg` null for reorders, which show themselves and would only add noise.
+ */
+function useCardAction() {
   const router = useRouter();
-  const confirm = useConfirm();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [action, setAction] = useState<string | null>(null);
+
+  function run(key: string, fn: () => Promise<unknown>, okMsg: string | null) {
+    setAction(key);
+    start(async () => {
+      try {
+        await fn();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Failed");
+        return;
+      }
+      if (okMsg) toast.success(okMsg);
+      // Updates after an await need their own transition to count as pending
+      start(() => router.refresh());
+    });
+  }
+  return { run, busy: pending, busyAction: pending ? action : null };
+}
+
+export default function CategoriesAdminClient({ categories }: { categories: CategoryAdminView[] }) {
   // `n` remounts the dialog on every open, so it always starts from the saved
   // state rather than whatever was typed and cancelled last time.
   const [dialog, setDialog] = useState<{ value: Dialog | null; n: number }>({ value: null, n: 0 });
@@ -63,57 +89,6 @@ export default function CategoriesAdminClient({ categories }: { categories: Cate
     setDialogOpen(true);
   }
   const closeDialog = () => setDialogOpen(false);
-
-  /** `okMsg` null for reorders, which show themselves and would only add noise. */
-  async function run(id: string, fn: () => Promise<unknown>, okMsg: string | null) {
-    setBusyId(id);
-    try {
-      await fn();
-      if (okMsg) toast.success(okMsg);
-      router.refresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  async function deleteCategory(c: CategoryAdminView) {
-    const blocker = categoryDeleteBlocker(c.label, c.contacts, c.subcategories.length);
-    if (blocker) {
-      openDialog({ kind: "blocked", title: `${c.label} can't be deleted yet`, message: blocker });
-      return;
-    }
-    const ok = await confirm({
-      title: `Delete ${c.label}?`,
-      description:
-        c.promotions > 0
-          ? `No contacts use it. ${count(c.promotions, "promotion", "promotions")} will be left without a category. This cannot be undone.`
-          : "No contacts use it. This cannot be undone.",
-      confirmLabel: "Delete category",
-      danger: true,
-    });
-    if (!ok) return;
-    run(c.key, () => send(`${API}/${encodeURIComponent(c.key)}`, "DELETE"), "Category deleted");
-  }
-
-  async function deleteSubcategory(c: CategoryAdminView, s: SubcategoryAdminView) {
-    const ok = await confirm({
-      title: `Delete “${s.label}”?`,
-      description:
-        s.contacts > 0
-          ? `${count(s.contacts, "contact", "contacts")} will become unassigned. They stay in ${c.label}.`
-          : "No contacts use it.",
-      confirmLabel: "Delete subcategory",
-      danger: true,
-    });
-    if (!ok) return;
-    run(
-      s.id,
-      () => send(`${API}/${encodeURIComponent(c.key)}/subcategories/${s.id}`, "DELETE"),
-      "Subcategory deleted",
-    );
-  }
 
   return (
     <>
@@ -134,101 +109,15 @@ export default function CategoriesAdminClient({ categories }: { categories: Cate
       {categories.length === 0 && <p className="text-sm text-gray-500">No categories yet.</p>}
 
       <div className="space-y-3">
-        {categories.map((c, i) => {
-          const Icon = DIRECTORY_ICONS[directoryIconName(c.icon)];
-          const busy = busyId === c.key;
-          const path = `${API}/${encodeURIComponent(c.key)}`;
-          return (
-            <div key={c.key} className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="flex items-start gap-3">
-                <div className="bg-[#F5F5F5] rounded-lg p-2 shrink-0 mt-0.5">
-                  <Icon className="h-4 w-4 text-[#C8541A]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900">{c.label}</p>
-                  <p className="text-xs text-gray-500 mt-0.5">
-                    {count(c.contacts, "contact", "contacts")} ·{" "}
-                    <span className="font-mono">{c.key}</span>
-                  </p>
-                </div>
-                <MoveButtons
-                  label={c.label}
-                  first={i === 0}
-                  last={i === categories.length - 1}
-                  disabled={busy}
-                  onMove={(move) => run(c.key, () => send(path, "PATCH", { move }), null)}
-                />
-              </div>
-
-              {c.subcategories.length > 0 && (
-                <ul className="mt-3 border-t border-gray-100 divide-y divide-gray-100">
-                  {c.subcategories.map((s, j) => {
-                    const subBusy = busyId === s.id;
-                    return (
-                      <li key={s.id} className="flex items-center gap-1 py-1 sm:pl-11">
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm text-gray-800 truncate">{s.label}</p>
-                          <p className="text-[11px] text-gray-500">
-                            {count(s.contacts, "contact", "contacts")}
-                          </p>
-                        </div>
-                        <MoveButtons
-                          label={s.label}
-                          first={j === 0}
-                          last={j === c.subcategories.length - 1}
-                          disabled={subBusy}
-                          onMove={(move) =>
-                            run(s.id, () => send(`${path}/subcategories/${s.id}`, "PATCH", { move }), null)
-                          }
-                        />
-                        <button
-                          disabled={subBusy}
-                          onClick={() => openDialog({ kind: "subcategory", category: c, sub: s })}
-                          aria-label={`Rename ${s.label}`}
-                          className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          disabled={subBusy}
-                          onClick={() => deleteSubcategory(c, s)}
-                          aria-label={`Delete ${s.label}`}
-                          className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-md text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              <div className="flex flex-wrap gap-1 mt-2 -ml-2">
-                <button
-                  disabled={busy}
-                  onClick={() => openDialog({ kind: "category", category: c })}
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Edit
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => openDialog({ kind: "subcategory", category: c, sub: null })}
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" /> Add subcategory
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() => deleteCategory(c)}
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </button>
-              </div>
-            </div>
-          );
-        })}
+        {categories.map((c, i) => (
+          <CategoryCard
+            key={c.key}
+            c={c}
+            first={i === 0}
+            last={i === categories.length - 1}
+            openDialog={openDialog}
+          />
+        ))}
       </div>
 
       {dialog.value?.kind === "category" && (
@@ -269,28 +158,174 @@ export default function CategoriesAdminClient({ categories }: { categories: Cate
   );
 }
 
+function CategoryCard({ c, first, last, openDialog }: {
+  c: CategoryAdminView; first: boolean; last: boolean; openDialog: (value: Dialog) => void;
+}) {
+  const confirm = useConfirm();
+  const { run, busy, busyAction } = useCardAction();
+  const Icon = DIRECTORY_ICONS[directoryIconName(c.icon)];
+  const path = `${API}/${encodeURIComponent(c.key)}`;
+
+  async function deleteCategory() {
+    const blocker = categoryDeleteBlocker(c.label, c.contacts, c.subcategories.length);
+    if (blocker) {
+      openDialog({ kind: "blocked", title: `${c.label} can't be deleted yet`, message: blocker });
+      return;
+    }
+    const ok = await confirm({
+      title: `Delete ${c.label}?`,
+      description:
+        c.promotions > 0
+          ? `No contacts use it. ${count(c.promotions, "promotion", "promotions")} will be left without a category. This cannot be undone.`
+          : "No contacts use it. This cannot be undone.",
+      confirmLabel: "Delete category",
+      danger: true,
+    });
+    if (!ok) return;
+    run("delete", () => send(path, "DELETE"), "Category deleted");
+  }
+
+  async function deleteSubcategory(s: SubcategoryAdminView) {
+    const ok = await confirm({
+      title: `Delete “${s.label}”?`,
+      description:
+        s.contacts > 0
+          ? `${count(s.contacts, "contact", "contacts")} will become unassigned. They stay in ${c.label}.`
+          : "No contacts use it.",
+      confirmLabel: "Delete subcategory",
+      danger: true,
+    });
+    if (!ok) return;
+    run(`${s.id}:delete`, () => send(`${path}/subcategories/${s.id}`, "DELETE"), "Subcategory deleted");
+  }
+
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-4">
+      <div className="flex items-start gap-3">
+        <div className="bg-[#F5F5F5] rounded-lg p-2 shrink-0 mt-0.5">
+          <Icon className="h-4 w-4 text-[#C8541A]" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-gray-900">{c.label}</p>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {count(c.contacts, "contact", "contacts")} ·{" "}
+            <span className="font-mono">{c.key}</span>
+          </p>
+        </div>
+        <MoveButtons
+          label={c.label}
+          first={first}
+          last={last}
+          disabled={busy}
+          moving={busyAction === "up" || busyAction === "down" ? busyAction : null}
+          onMove={(move) => run(move, () => send(path, "PATCH", { move }), null)}
+        />
+      </div>
+
+      {c.subcategories.length > 0 && (
+        <ul className="mt-3 border-t border-gray-100 divide-y divide-gray-100">
+          {c.subcategories.map((s, j) => (
+            <li key={s.id} className="flex items-center gap-1 py-1 sm:pl-11">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-gray-800 truncate">{s.label}</p>
+                <p className="text-[11px] text-gray-500">
+                  {count(s.contacts, "contact", "contacts")}
+                </p>
+              </div>
+              <MoveButtons
+                label={s.label}
+                first={j === 0}
+                last={j === c.subcategories.length - 1}
+                disabled={busy}
+                moving={
+                  busyAction === `${s.id}:up` ? "up" : busyAction === `${s.id}:down` ? "down" : null
+                }
+                onMove={(move) =>
+                  run(`${s.id}:${move}`, () => send(`${path}/subcategories/${s.id}`, "PATCH", { move }), null)
+                }
+              />
+              <button
+                disabled={busy}
+                onClick={() => openDialog({ kind: "subcategory", category: c, sub: s })}
+                aria-label={`Rename ${s.label}`}
+                className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              <button
+                disabled={busy}
+                onClick={() => deleteSubcategory(s)}
+                aria-label={`Delete ${s.label}`}
+                className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-md text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+              >
+                {busyAction === `${s.id}:delete` ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex flex-wrap gap-1 mt-2 -ml-2">
+        <button
+          disabled={busy}
+          onClick={() => openDialog({ kind: "category", category: c })}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+        >
+          <Pencil className="h-3.5 w-3.5" /> Edit
+        </button>
+        <button
+          disabled={busy}
+          onClick={() => openDialog({ kind: "subcategory", category: c, sub: null })}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5" /> Add subcategory
+        </button>
+        <button
+          disabled={busy}
+          onClick={deleteCategory}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+        >
+          {busyAction === "delete" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" />
+          )}
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function MoveButtons({
   label,
   first,
   last,
   disabled,
+  moving,
   onMove,
 }: {
   label: string;
   first: boolean;
   last: boolean;
   disabled: boolean;
+  /** Which chevron shows the spinner, while its move runs */
+  moving: "up" | "down" | null;
   onMove: (direction: "up" | "down") => void;
 }) {
   const cls =
-    "h-10 w-10 inline-flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-30 disabled:hover:bg-transparent";
+    "h-10 w-10 inline-flex items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-30 disabled:hover:bg-transparent disabled:has-[.animate-spin]:opacity-100";
   return (
     <div className="flex shrink-0">
       <button type="button" disabled={disabled || first} onClick={() => onMove("up")} aria-label={`Move ${label} up`} className={cls}>
-        <ChevronUp className="h-4 w-4" />
+        {moving === "up" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ChevronUp className="h-4 w-4" />}
       </button>
       <button type="button" disabled={disabled || last} onClick={() => onMove("down")} aria-label={`Move ${label} down`} className={cls}>
-        <ChevronDown className="h-4 w-4" />
+        {moving === "down" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ChevronDown className="h-4 w-4" />}
       </button>
     </div>
   );

@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
 import Modal from "@/components/ui/Modal";
 import CreateNewsForm, { type NewsFormItem } from "./CreateNewsForm";
@@ -16,18 +17,39 @@ export default function NewsAdminActions({ item, status }: Props) {
   const { id } = item;
   const router = useRouter();
   const confirm = useConfirm();
-  const [loading, setLoading] = useState(false);
+  const [loading, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
 
-  async function toggle() {
-    setLoading(true);
-    await fetch(`/api/news/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: status === "PUBLISHED" ? "DRAFT" : "PUBLISHED" }),
+  // The refresh runs in a transition of its own (state set after an await is
+  // otherwise outside the first one), so the spinner holds until the row
+  // re-renders in its new state rather than stopping when the request returns.
+  function run(request: () => Promise<Response>, done: string) {
+    startTransition(async () => {
+      try {
+        const res = await request();
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}));
+          throw new Error(j.error ?? "Something went wrong.");
+        }
+        toast.success(done);
+        startTransition(() => router.refresh());
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Something went wrong.");
+      }
     });
-    router.refresh();
-    setLoading(false);
+  }
+
+  function toggle() {
+    const publish = status !== "PUBLISHED";
+    run(
+      () =>
+        fetch(`/api/news/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: publish ? "PUBLISHED" : "DRAFT" }),
+        }),
+      publish ? `Published “${item.headline}”` : `Unpublished “${item.headline}”`
+    );
   }
 
   async function del() {
@@ -38,10 +60,7 @@ export default function NewsAdminActions({ item, status }: Props) {
       danger: true,
     });
     if (!ok) return;
-    setLoading(true);
-    await fetch(`/api/news/${id}`, { method: "DELETE" });
-    router.refresh();
-    setLoading(false);
+    run(() => fetch(`/api/news/${id}`, { method: "DELETE" }), `Deleted “${item.headline}”`);
   }
 
   return (

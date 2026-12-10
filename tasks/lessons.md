@@ -39,3 +39,25 @@ the page behind it (which closed the panel).
   digging rather than shipping the first plausible cause.
 - For any "won't scroll" report, check `scrollHeight > clientHeight` on the
   element first. If they are equal, it is a layout bug, not an event bug.
+
+## A test harness that can vanish must gate the action itself
+*2026-12-10 — admin loading-state test on the production DB*
+
+To test spinners without writing data I patched `window.fetch` in the tab to
+delay and fake-fail admin writes. A sidebar click then did a full page load,
+which silently dropped the patch, and the next "Hide" click was real: a live
+promotion was hidden for ~20 seconds before I noticed and restored it. The
+batch even checked `__patched` first - but a failed check does not stop the
+clicks queued after it.
+
+- When a safety net lives in page memory, re-install it after EVERY
+  navigation and trigger the risky action from the same script that verifies
+  it (`if (!window.__patched) throw ...; button.click()`), never as a separate
+  step that runs regardless.
+- Prefer a target that cannot hurt: a local or staging DB over production.
+- The same session's second slip had the same root: the fetch patch read
+  `input.url`, but Next's own RSC requests pass a `URL` object, so the patch
+  threw, Next fell back to a full page load, the patch vanished, and a
+  "test" reorder of a real category went through (restored ~30 s later).
+  A harness must handle every input shape (string, URL, Request) and fail
+  closed. And never mix real writes into a fake-write test run.

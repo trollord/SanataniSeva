@@ -41,8 +41,9 @@ export default function CreateNewsForm({
 }) {
   const isEdit = Boolean(item);
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  // Set by the dropzone while photos are compressing or uploading; submitting
+  // then would save the post without them.
+  const [uploading, setUploading] = useState(false);
   const [form, setForm] = useState({
     headline: item?.headline ?? "",
     body: item?.body ?? "",
@@ -61,7 +62,7 @@ export default function CreateNewsForm({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError("");
+    if (uploading) return;
 
     // Don't hold the form hostage to the round trip: clear it straight away and
     // let a toast carry the outcome. The write itself is fast; what the admin
@@ -149,8 +150,8 @@ export default function CreateNewsForm({
           <ImageDropzone
             value={form.imageUrls}
             onChange={setImages}
+            onUploadingChange={setUploading}
             max={MAX_NEWS_IMAGES}
-            disabled={loading}
           />
         </div>
 
@@ -169,8 +170,6 @@ export default function CreateNewsForm({
         )}
       </div>
 
-      {error && <p className="text-xs text-red-600">{error}</p>}
-
       <div className={isEdit ? "flex items-center justify-end gap-2.5" : ""}>
         {isEdit && (
           <button
@@ -183,12 +182,12 @@ export default function CreateNewsForm({
         )}
         <button
           type="submit"
-          disabled={loading}
+          disabled={uploading}
           className="inline-flex items-center gap-2 bg-[#C8541A] hover:bg-[#B34A16] active:scale-[0.97]
                      text-white text-sm font-semibold px-5 py-2.5 rounded-lg transition-all disabled:opacity-60"
         >
-          {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-          {isEdit ? "Save changes" : loading ? "Publishing…" : "Publish"}
+          {uploading && <Loader2 className="h-4 w-4 animate-spin" />}
+          {uploading ? "Uploading photos…" : isEdit ? "Save changes" : "Publish"}
         </button>
       </div>
     </form>

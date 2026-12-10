@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import { Upload, Download, FileSpreadsheet, CheckCircle2, XCircle, AlertTriangle, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { HIRANANDANI_LOCALITIES } from "@/lib/constants";
 import { formatPhone, parsePhone } from "@/lib/phone";
 import {
@@ -204,10 +206,11 @@ export default function CommunityCSVTools({
   /** In display order, from the DB */
   categories: DirectoryCategoryView[];
 }) {
+  const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [headerError, setHeaderError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, startUpload] = useTransition();
   const [result, setResult] = useState<{ created: number; skipped: number; unassigned: number } | null>(null);
 
   const labelByKey = useMemo(
@@ -244,30 +247,42 @@ export default function CommunityCSVTools({
     e.target.value = "";
   }
 
-  async function upload() {
+  function upload() {
     if (validRows.length === 0) return;
-    setUploading(true);
-    try {
-      const res = await fetch("/api/admin/community/bulk", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: validRows.map((r) => r.mapped) }),
-      });
-      const data = await res.json();
-      setResult({
-        created: data.created,
-        skipped: errorRows.length,
-        // Unmatched in the preview, plus any the server dropped as stale
-        unassigned:
-          validRows.filter((r) => r.warnings.length > 0).length + (data.unassigned?.length ?? 0),
-      });
-      setRows([]);
-    } finally {
-      setUploading(false);
-    }
+    startUpload(async () => {
+      try {
+        const res = await fetch("/api/admin/community/bulk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rows: validRows.map((r) => r.mapped) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        // A failed import keeps the preview, so it can be retried as is.
+        if (!res.ok) throw new Error(data.error ?? "Could not import. Please try again.");
+        // Banner, cleared preview and refreshed table land together, and the
+        // button keeps spinning until they do.
+        startUpload(() => {
+          setResult({
+            created: data.created ?? 0,
+            // Rejected in the preview, plus any the server turned away
+            skipped: errorRows.length + (data.errors?.length ?? 0),
+            // Unmatched in the preview, plus any the server dropped as stale
+            unassigned:
+              validRows.filter((r) => r.warnings.length > 0).length + (data.unassigned?.length ?? 0),
+          });
+          setRows([]);
+          router.refresh();
+        });
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Could not import. Please try again.");
+      }
+    });
   }
 
   function exportCSV() {
+    // A download gives the page no completion signal, so this is only a cue
+    // that the click registered while the server builds the file.
+    toast("Preparing export…");
     window.location.href = "/api/admin/community/export";
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { CheckCircle2, XCircle, ArrowLeft, Loader2, Trash2 } from "lucide-react";
+import LoadError from "@/app/admin/LoadError";
 import { PROPERTY_TYPE_LABELS, LISTING_TYPE_LABELS, FURNISHED_LABELS } from "@/lib/constants";
 import { formatPrice, formatArea, formatDate } from "@/lib/utils/formatters";
 import { Users } from "lucide-react";
@@ -62,47 +63,61 @@ export default function AdminListingDetailPage() {
   const [loading, setLoading] = useState(true);
   const [rejectNotes, setRejectNotes] = useState("");
   const [showRejectForm, setShowRejectForm] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Each action runs as a transition with its router.push nested inside, so
+  // every button stays locked until the listings page has actually rendered;
+  // `pendingAction` says which control gets the spinner.
+  const [submitting, startTransition] = useTransition();
+  const [pendingAction, setPendingAction] = useState<
+    "approve" | "reject" | "approveDelete" | "rejectDelete" | "adminDelete" | null
+  >(null);
+  const busy = (a: typeof pendingAction) => submitting && pendingAction === a;
   const [approveDeleteOpen, setApproveDeleteOpen] = useState(false);
   const [adminDeleteOpen, setAdminDeleteOpen] = useState(false);
+  // Only a 404 means "not found"; any other failure is a load error with a
+  // retry, which bumps `reloadKey` to re-run the fetch.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     async function load() {
       try {
         const res = await fetch(`/api/admin/listings/${id}`);
-        if (!res.ok) { toast.error("Failed to load listing"); return; }
+        if (res.status === 404) return;
+        if (!res.ok) { setLoadError(true); toast.error("Failed to load listing"); return; }
         const data = await res.json();
         setProperty(data.property);
         setIsAdmin(data.isAdmin);
+        setLoadError(false);
       } catch {
+        setLoadError(true);
         toast.error("Failed to load listing");
       } finally {
         setLoading(false);
       }
     }
     load();
-  }, [id]);
+  }, [id, reloadKey]);
 
-  async function handleAction(action: "APPROVE" | "REJECT") {
+  function handleAction(action: "APPROVE" | "REJECT") {
     if (action === "REJECT" && !rejectNotes.trim()) {
       toast.error("Please provide a reason for rejection");
       return;
     }
-    setSubmitting(true);
-    try {
-      const res = await fetch(`/api/admin/properties/${id}/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, notes: rejectNotes }),
-      });
-      if (!res.ok) { toast.error("Action failed"); return; }
-      toast.success(action === "APPROVE" ? "Listing approved!" : "Listing rejected");
-      router.push("/admin/listings");
-    } catch {
-      toast.error("Action failed");
-    } finally {
-      setSubmitting(false);
-    }
+    setPendingAction(action === "APPROVE" ? "approve" : "reject");
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/admin/properties/${id}/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, notes: rejectNotes }),
+        });
+        if (!res.ok) { toast.error("Action failed"); return; }
+        toast.success(action === "APPROVE" ? "Listing approved!" : "Listing rejected");
+        startTransition(() => router.push("/admin/listings"));
+      } catch {
+        toast.error("Action failed");
+      }
+    });
   }
 
   if (loading) {
@@ -110,6 +125,12 @@ export default function AdminListingDetailPage() {
       <div className="flex items-center justify-center h-64">
         <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <LoadError message="Couldn't load this property." className="p-8" onRetry={() => { setLoading(true); setReloadKey((k) => k + 1); }} />
     );
   }
 
@@ -287,7 +308,7 @@ export default function AdminListingDetailPage() {
               onClick={() => handleAction("APPROVE")}
               disabled={submitting}
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              {busy("approve") ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
               Approve Listing
             </Button>
             <Button
@@ -311,10 +332,11 @@ export default function AdminListingDetailPage() {
                 onChange={(e) => setRejectNotes(e.target.value)}
               />
               <Button
-                className="bg-red-600 hover:bg-red-700"
+                className="bg-red-600 hover:bg-red-700 gap-2"
                 onClick={() => handleAction("REJECT")}
                 disabled={submitting || !rejectNotes.trim()}
               >
+                {busy("reject") && <Loader2 className="h-4 w-4 animate-spin" />}
                 Confirm Rejection
               </Button>
             </div>
@@ -336,29 +358,30 @@ export default function AdminListingDetailPage() {
               onClick={() => setApproveDeleteOpen(true)}
               disabled={submitting}
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {busy("approveDelete") ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               Approve & Delete
             </Button>
             <Button
               variant="outline"
               className="border-gray-300 gap-2"
-              onClick={async () => {
-                setSubmitting(true);
-                try {
-                  const res = await fetch(`/api/admin/properties/${id}/delete`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ action: "REJECT" }),
-                  });
-                  if (!res.ok) { toast.error("Failed"); return; }
-                  toast.success("Deletion request rejected - property set to Inactive");
-                  router.push("/admin/listings");
-                } catch { toast.error("Failed"); }
-                finally { setSubmitting(false); }
+              onClick={() => {
+                setPendingAction("rejectDelete");
+                startTransition(async () => {
+                  try {
+                    const res = await fetch(`/api/admin/properties/${id}/delete`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "REJECT" }),
+                    });
+                    if (!res.ok) { toast.error("Failed"); return; }
+                    toast.success("Deletion request rejected - property set to Inactive");
+                    startTransition(() => router.push("/admin/listings"));
+                  } catch { toast.error("Failed"); }
+                });
               }}
               disabled={submitting}
             >
-              <XCircle className="h-4 w-4" />
+              {busy("rejectDelete") ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
               Reject Request
             </Button>
           </div>
@@ -376,7 +399,7 @@ export default function AdminListingDetailPage() {
               onClick={() => setAdminDeleteOpen(true)}
               disabled={submitting}
             >
-              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+              {busy("adminDelete") ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
               Delete Property
             </Button>
           </div>
@@ -390,23 +413,28 @@ export default function AdminListingDetailPage() {
         title="Permanently Delete?"
         description="This will permanently delete the listing and all associated data. This cannot be undone."
         confirmLabel="Approve & Delete"
-        onConfirm={async () => {
-          setApproveDeleteOpen(false);
-          setSubmitting(true);
-          try {
-            const res = await fetch(`/api/admin/properties/${id}/delete`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ action: "APPROVE" }),
-            });
-            if (!res.ok) { toast.error("Failed to delete"); return; }
-            toast.success("Property permanently deleted");
-            router.push("/admin/listings");
-          } catch { toast.error("Failed to delete"); }
-          finally { setSubmitting(false); }
+        // Stays open with its spinner until the request settles; on success it
+        // closes in the same transition as the navigation.
+        onConfirm={() => {
+          setPendingAction("approveDelete");
+          startTransition(async () => {
+            try {
+              const res = await fetch(`/api/admin/properties/${id}/delete`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "APPROVE" }),
+              });
+              if (!res.ok) { setApproveDeleteOpen(false); toast.error("Failed to delete"); return; }
+              toast.success("Property permanently deleted");
+              startTransition(() => {
+                setApproveDeleteOpen(false);
+                router.push("/admin/listings");
+              });
+            } catch { setApproveDeleteOpen(false); toast.error("Failed to delete"); }
+          });
         }}
         danger
-        loading={submitting}
+        loading={busy("approveDelete")}
       />
 
       {/* Admin direct delete confirmation */}
@@ -416,19 +444,22 @@ export default function AdminListingDetailPage() {
         title="Delete Property?"
         description="This will permanently delete the listing. This cannot be undone."
         confirmLabel="Delete Property"
-        onConfirm={async () => {
-          setAdminDeleteOpen(false);
-          setSubmitting(true);
-          try {
-            const res = await fetch(`/api/properties/${id}`, { method: "DELETE" });
-            if (!res.ok) { toast.error("Failed to delete"); return; }
-            toast.success("Property deleted");
-            router.push("/admin/listings");
-          } catch { toast.error("Failed to delete"); }
-          finally { setSubmitting(false); }
+        onConfirm={() => {
+          setPendingAction("adminDelete");
+          startTransition(async () => {
+            try {
+              const res = await fetch(`/api/properties/${id}`, { method: "DELETE" });
+              if (!res.ok) { setAdminDeleteOpen(false); toast.error("Failed to delete"); return; }
+              toast.success("Property deleted");
+              startTransition(() => {
+                setAdminDeleteOpen(false);
+                router.push("/admin/listings");
+              });
+            } catch { setAdminDeleteOpen(false); toast.error("Failed to delete"); }
+          });
         }}
         danger
-        loading={submitting}
+        loading={busy("adminDelete")}
       />
     </div>
   );

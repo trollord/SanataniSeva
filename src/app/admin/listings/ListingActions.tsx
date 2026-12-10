@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -22,51 +22,53 @@ export default function ListingActions({
   status: string;
 }) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  // The refresh runs inside the same transition as the request, so the
+  // spinner holds until the row re-renders with its new status instead of
+  // flashing the old one back in between.
+  const [busy, startTransition] = useTransition();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  async function changeStatus(newStatus: string) {
+  function changeStatus(newStatus: string) {
     if (newStatus === status) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/admin/properties/${propertyId}/status`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        toast.error(data.error ?? "Failed to update status");
-        return;
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/admin/properties/${propertyId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: newStatus }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          toast.error(data.error ?? "Failed to update status");
+          return;
+        }
+        toast.success(`Status updated to ${newStatus.charAt(0) + newStatus.slice(1).toLowerCase()}`);
+        startTransition(() => router.refresh());
+      } catch {
+        toast.error("Failed to update status");
       }
-      toast.success(`Status updated to ${newStatus.charAt(0) + newStatus.slice(1).toLowerCase()}`);
-      router.refresh();
-    } catch {
-      toast.error("Failed to update status");
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function deleteProperty() {
-    setBusy(true);
-    try {
-      const res = await fetch(`/api/admin/properties/${propertyId}/status`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        toast.error(data.error ?? "Failed to delete listing");
-        return;
+  function deleteProperty() {
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/admin/properties/${propertyId}/status`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          toast.error(data.error ?? "Failed to delete listing");
+          return;
+        }
+        toast.success("Listing deleted");
+        startTransition(() => router.refresh());
+      } catch {
+        toast.error("Failed to delete listing");
+      } finally {
+        setConfirmDelete(false);
       }
-      toast.success("Listing deleted");
-      router.refresh();
-    } catch {
-      toast.error("Failed to delete listing");
-    } finally {
-      setBusy(false);
-      setConfirmDelete(false);
-    }
+    });
   }
 
   return (

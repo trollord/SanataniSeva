@@ -5,6 +5,7 @@ import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/utils/formatters";
 import { Loader2 } from "lucide-react";
+import LoadError from "@/app/admin/LoadError";
 import SearchableSelect from "@/components/ui/searchable-select";
 import { ClientPager, paginate } from "@/components/admin/TablePager";
 import { useConfirm } from "@/components/ui/ConfirmDialog";
@@ -26,18 +27,36 @@ export default function AdminUsersPage() {
   const { data: session } = useSession();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [updating, setUpdating] = useState<string | null>(null);
+  // Keyed by user id so saves on different rows don't clear each other, and
+  // the value says which control on that row gets the spinner.
+  const [updating, setUpdating] = useState<Record<string, "role" | "status">>({});
+  // A failed load is kept apart from an empty one so it never reads as
+  // "No users found."; bumping `reloadKey` re-runs the fetch.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [page, setPage] = useState(1);
   const confirm = useConfirm();
   const [tab, setTab] = useState<FilterTab>("all");
 
   useEffect(() => {
     fetch("/api/admin/users")
-      .then((r) => r.json())
-      .then((d) => setUsers(d.users ?? []))
-      .catch(() => toast.error("Failed to load users"))
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((d) => { setUsers(d.users ?? []); setLoadError(false); })
+      .catch(() => { setLoadError(true); toast.error("Failed to load users"); })
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadKey]);
+
+  function markUpdating(userId: string, kind: "role" | "status" | null) {
+    setUpdating((prev) => {
+      const next = { ...prev };
+      if (kind) next[userId] = kind;
+      else delete next[userId];
+      return next;
+    });
+  }
 
   async function updateRole(userId: string, role: string) {
     if (role === "ADMIN") {
@@ -49,7 +68,7 @@ export default function AdminUsersPage() {
       });
       if (!ok) return;
     }
-    setUpdating(userId);
+    markUpdating(userId, "role");
     try {
       const res = await fetch(`/api/admin/users/${userId}/role`, {
         method: "POST",
@@ -62,12 +81,12 @@ export default function AdminUsersPage() {
     } catch {
       toast.error("Failed to update role");
     } finally {
-      setUpdating(null);
+      markUpdating(userId, null);
     }
   }
 
   async function toggleDisabled(userId: string, disabled: boolean) {
-    setUpdating(userId);
+    markUpdating(userId, "status");
     try {
       const res = await fetch(`/api/admin/users/${userId}/disable`, {
         method: "PATCH",
@@ -75,7 +94,7 @@ export default function AdminUsersPage() {
         body: JSON.stringify({ disabled }),
       });
       if (!res.ok) {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         toast.error(data.error ?? "Failed to update user");
         return;
       }
@@ -84,7 +103,7 @@ export default function AdminUsersPage() {
     } catch {
       toast.error("Failed to update user");
     } finally {
-      setUpdating(null);
+      markUpdating(userId, null);
     }
   }
 
@@ -103,6 +122,15 @@ export default function AdminUsersPage() {
     return (
       <div className="flex items-center justify-center h-64">
         <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="p-4 sm:p-6 lg:p-8">
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-900 mb-4 sm:mb-6">Users</h1>
+        <LoadError message="Couldn't load users." onRetry={() => { setLoading(true); setReloadKey((k) => k + 1); }} />
       </div>
     );
   }
@@ -164,25 +192,28 @@ export default function AdminUsersPage() {
                       onChange={(v) => updateRole(u.id, v)}
                       options={ROLE_OPTIONS.map((r) => ({ value: r, label: r }))}
                       size="sm"
-                      disabled={updating === u.id}
+                      disabled={!!updating[u.id]}
                       aria-label="Change role"
                     />
                   </div>
+                  {updating[u.id] === "role" && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
                   {u.id !== session?.user?.id && (
                     u.disabled ? (
                       <button
                         onClick={() => toggleDisabled(u.id, false)}
-                        disabled={updating === u.id}
-                        className="text-xs px-3 py-1 rounded font-medium bg-green-100 text-green-700 hover:bg-green-200 disabled:opacity-50 transition-colors"
+                        disabled={!!updating[u.id]}
+                        className="text-xs px-3 py-1 rounded font-medium inline-flex items-center gap-1.5 bg-green-100 text-green-700 hover:bg-green-200 disabled:opacity-50 transition-colors"
                       >
+                        {updating[u.id] === "status" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                         Enable
                       </button>
                     ) : (
                       <button
                         onClick={() => toggleDisabled(u.id, true)}
-                        disabled={updating === u.id}
-                        className="text-xs px-3 py-1 rounded font-medium bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50 transition-colors"
+                        disabled={!!updating[u.id]}
+                        className="text-xs px-3 py-1 rounded font-medium inline-flex items-center gap-1.5 bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50 transition-colors"
                       >
+                        {updating[u.id] === "status" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                         Disable
                       </button>
                     )
@@ -238,15 +269,18 @@ export default function AdminUsersPage() {
                     {u.id === session?.user?.id ? (
                       <span className="text-xs text-gray-400 italic">You</span>
                     ) : (
-                      <div className="w-[108px]">
-                        <SearchableSelect
-                          value={u.role}
-                          onChange={(v) => updateRole(u.id, v)}
-                          options={ROLE_OPTIONS.map((r) => ({ value: r, label: r }))}
-                          size="sm"
-                          disabled={updating === u.id}
-                          aria-label="Change role"
-                        />
+                      <div className="flex items-center gap-2">
+                        <div className="w-[108px]">
+                          <SearchableSelect
+                            value={u.role}
+                            onChange={(v) => updateRole(u.id, v)}
+                            options={ROLE_OPTIONS.map((r) => ({ value: r, label: r }))}
+                            size="sm"
+                            disabled={!!updating[u.id]}
+                            aria-label="Change role"
+                          />
+                        </div>
+                        {updating[u.id] === "role" && <Loader2 className="h-3.5 w-3.5 animate-spin text-gray-400" />}
                       </div>
                     )}
                   </td>
@@ -255,17 +289,19 @@ export default function AdminUsersPage() {
                       u.disabled ? (
                         <button
                           onClick={() => toggleDisabled(u.id, false)}
-                          disabled={updating === u.id}
-                          className="text-xs px-3 py-1 rounded font-medium bg-green-100 text-green-700 hover:bg-green-200 disabled:opacity-50 transition-colors"
+                          disabled={!!updating[u.id]}
+                          className="text-xs px-3 py-1 rounded font-medium inline-flex items-center gap-1.5 bg-green-100 text-green-700 hover:bg-green-200 disabled:opacity-50 transition-colors"
                         >
+                          {updating[u.id] === "status" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           Enable
                         </button>
                       ) : (
                         <button
                           onClick={() => toggleDisabled(u.id, true)}
-                          disabled={updating === u.id}
-                          className="text-xs px-3 py-1 rounded font-medium bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50 transition-colors"
+                          disabled={!!updating[u.id]}
+                          className="text-xs px-3 py-1 rounded font-medium inline-flex items-center gap-1.5 bg-red-100 text-red-700 hover:bg-red-200 disabled:opacity-50 transition-colors"
                         >
+                          {updating[u.id] === "status" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                           Disable
                         </button>
                       )

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Plus, Trash2, Pencil, Eye, EyeOff, Loader2 } from "lucide-react";
@@ -39,10 +39,34 @@ async function send(url: string, method: string, body?: unknown) {
   return json;
 }
 
-export default function BusAdminClient({ routes }: { routes: RouteView[] }) {
+/**
+ * A row's Hide/Show and Delete. Pending lasts until the refreshed list has
+ * rendered, not just until the request returns, so a second click can't act on
+ * stale data. `action` says which control gets the spinner.
+ */
+function useRowAction() {
   const router = useRouter();
-  const confirm = useConfirm();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const [action, setAction] = useState<string | null>(null);
+
+  function run(key: string, fn: () => Promise<unknown>, okMsg: string) {
+    setAction(key);
+    start(async () => {
+      try {
+        await fn();
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Failed");
+        return;
+      }
+      toast.success(okMsg);
+      // Updates after an await need their own transition to count as pending
+      start(() => router.refresh());
+    });
+  }
+  return { run, busy: pending, busyAction: pending ? action : null };
+}
+
+export default function BusAdminClient({ routes }: { routes: RouteView[] }) {
   // `n` remounts the dialog on every open, so it always starts from the
   // route's saved state rather than whatever was typed and cancelled last time.
   const [dialog, setDialog] = useState<{ route: RouteView | null; n: number }>({ route: null, n: 0 });
@@ -51,19 +75,6 @@ export default function BusAdminClient({ routes }: { routes: RouteView[] }) {
   function openDialog(route: RouteView | null) {
     setDialog((d) => ({ route, n: d.n + 1 }));
     setDialogOpen(true);
-  }
-
-  async function run(id: string, fn: () => Promise<unknown>, okMsg: string) {
-    setBusyId(id);
-    try {
-      await fn();
-      toast.success(okMsg);
-      router.refresh();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Failed");
-    } finally {
-      setBusyId(null);
-    }
   }
 
   return (
@@ -85,80 +96,9 @@ export default function BusAdminClient({ routes }: { routes: RouteView[] }) {
       {routes.length === 0 && <p className="text-sm text-gray-500">No routes yet.</p>}
 
       <div className="space-y-3">
-        {routes.map((r) => {
-          const busy = busyId === r.id;
-          const meta = [r.via && `via ${r.via}`, r.operator].filter(Boolean).join(" · ");
-          return (
-            <div key={r.id} className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-bold text-[#C8541A]">{r.routeNumber}</span>
-                <span className="text-sm font-semibold text-gray-900">
-                  {r.origin} → {r.destination}
-                </span>
-                {!r.active && (
-                  <span className="text-[10px] font-bold uppercase bg-gray-200 text-gray-600 rounded px-1.5 py-0.5">
-                    Hidden
-                  </span>
-                )}
-              </div>
-              {meta && <p className="text-xs text-gray-500 mt-0.5">{meta}</p>}
-
-              <div className="mt-2.5 space-y-1">
-                {r.timings.length === 0 && (
-                  <p className="text-xs text-gray-500">No timings yet. Residents will not see this route.</p>
-                )}
-                {r.timings.map((t, i) => {
-                  const times = t.times.map(formatTime).join(", ");
-                  return (
-                    <p key={i} className="text-xs text-gray-700 tabular-nums truncate" title={times}>
-                      <span className="font-semibold text-gray-900">{daysLabel(t.days)}</span> · {times}
-                    </p>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap gap-1 mt-3 -ml-2">
-                <button
-                  disabled={busy}
-                  onClick={() => openDialog(r)}
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
-                >
-                  <Pencil className="h-3.5 w-3.5" /> Edit
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(
-                      r.id,
-                      () => send(`/api/admin/bus/routes/${r.id}`, "PATCH", { active: !r.active }),
-                      r.active ? "Route hidden" : "Route visible",
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
-                >
-                  {r.active ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                  {r.active ? "Hide" : "Show"}
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={async () => {
-                    const ok = await confirm({
-                      title: `Delete route ${r.routeNumber}?`,
-                      description: "Its timings go too. This cannot be undone.",
-                      confirmLabel: "Delete route",
-                      danger: true,
-                    });
-                    if (!ok) return;
-                    run(r.id, () => send(`/api/admin/bus/routes/${r.id}`, "DELETE"), "Route deleted");
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete
-                </button>
-              </div>
-            </div>
-          );
-        })}
+        {routes.map((r) => (
+          <RouteRow key={r.id} route={r} onEdit={() => openDialog(r)} />
+        ))}
       </div>
 
       <RouteDialog
@@ -168,6 +108,92 @@ export default function BusAdminClient({ routes }: { routes: RouteView[] }) {
         onClose={() => setDialogOpen(false)}
       />
     </>
+  );
+}
+
+function RouteRow({ route: r, onEdit }: { route: RouteView; onEdit: () => void }) {
+  const confirm = useConfirm();
+  const { run, busy, busyAction } = useRowAction();
+  const meta = [r.via && `via ${r.via}`, r.operator].filter(Boolean).join(" · ");
+  const VisibilityIcon = r.active ? EyeOff : Eye;
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-4">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-sm font-bold text-[#C8541A]">{r.routeNumber}</span>
+        <span className="text-sm font-semibold text-gray-900">
+          {r.origin} → {r.destination}
+        </span>
+        {!r.active && (
+          <span className="text-[10px] font-bold uppercase bg-gray-200 text-gray-600 rounded px-1.5 py-0.5">
+            Hidden
+          </span>
+        )}
+      </div>
+      {meta && <p className="text-xs text-gray-500 mt-0.5">{meta}</p>}
+
+      <div className="mt-2.5 space-y-1">
+        {r.timings.length === 0 && (
+          <p className="text-xs text-gray-500">No timings yet. Residents will not see this route.</p>
+        )}
+        {r.timings.map((t, i) => {
+          const times = t.times.map(formatTime).join(", ");
+          return (
+            <p key={i} className="text-xs text-gray-700 tabular-nums truncate" title={times}>
+              <span className="font-semibold text-gray-900">{daysLabel(t.days)}</span> · {times}
+            </p>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap gap-1 mt-3 -ml-2">
+        <button
+          disabled={busy}
+          onClick={onEdit}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+        >
+          <Pencil className="h-3.5 w-3.5" /> Edit
+        </button>
+        <button
+          disabled={busy}
+          onClick={() =>
+            run(
+              "visibility",
+              () => send(`/api/admin/bus/routes/${r.id}`, "PATCH", { active: !r.active }),
+              r.active ? "Route hidden" : "Route visible",
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50"
+        >
+          {busyAction === "visibility" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <VisibilityIcon className="h-3.5 w-3.5" />
+          )}
+          {r.active ? "Hide" : "Show"}
+        </button>
+        <button
+          disabled={busy}
+          onClick={async () => {
+            const ok = await confirm({
+              title: `Delete route ${r.routeNumber}?`,
+              description: "Its timings go too. This cannot be undone.",
+              confirmLabel: "Delete route",
+              danger: true,
+            });
+            if (!ok) return;
+            run("delete", () => send(`/api/admin/bus/routes/${r.id}`, "DELETE"), "Route deleted");
+          }}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+        >
+          {busyAction === "delete" ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" />
+          )}
+          Delete
+        </button>
+      </div>
+    </div>
   );
 }
 

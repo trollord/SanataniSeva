@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Loader2, ArrowLeft, User, Building2, FileText, CheckCheck } from "lucide-react";
+import LoadError from "@/app/admin/LoadError";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/utils/formatters";
 import { PROPERTY_TYPE_LABELS, LISTING_TYPE_LABELS } from "@/lib/constants";
@@ -38,14 +39,22 @@ export default function AdminInquiryDetailPage() {
   const [inquiry, setInquiry] = useState<InquiryDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  // Only a 404 means "not found"; any other failure is a load error with a
+  // retry, which bumps `reloadKey` to re-run the fetch.
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     fetch(`/api/admin/inquiries/${id}`)
-      .then((r) => r.json())
-      .then((d) => setInquiry(d.inquiry ?? null))
-      .catch(() => toast.error("Failed to load inquiry"))
+      .then((r) => {
+        if (r.status === 404) return { inquiry: null };
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((d) => { setInquiry(d.inquiry ?? null); setLoadError(false); })
+      .catch(() => { setLoadError(true); toast.error("Failed to load inquiry"); })
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, reloadKey]);
 
   async function markAsSeen() {
     if (!inquiry || inquiry.status === "SEEN") return;
@@ -71,6 +80,12 @@ export default function AdminInquiryDetailPage() {
       <div className="flex items-center justify-center h-64">
         <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
       </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <LoadError message="Couldn't load this inquiry." className="p-8" onRetry={() => { setLoading(true); setReloadKey((k) => k + 1); }} />
     );
   }
 
